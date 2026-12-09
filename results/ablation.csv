@@ -1,0 +1,13 @@
+model,removed_input,mode,n_seeds,MAE,MAE_std,V2_MAE,V2_MAE_std,delta_MAE,delta_pct,delta_se
+V1,All weather (V1),hourly_rolling,10,36.745,1.582,33.903,3.467,2.842,8.383,1.205
+V1,All weather (V1),daily_0000,10,39.514,1.589,35.504,4.267,4.010,11.295,1.440
+V3,Future forecast (V3),hourly_rolling,10,36.954,2.652,33.903,3.467,3.051,8.999,1.380
+V3,Future forecast (V3),daily_0000,10,39.313,2.908,35.504,4.267,3.809,10.729,1.633
+A-cal,Calendar (A-cal),hourly_rolling,10,39.928,3.434,33.903,3.467,6.025,17.772,1.543
+A-cal,Calendar (A-cal),daily_0000,10,41.062,4.038,35.504,4.267,5.558,15.655,1.858
+A-temp,Temperature (A-temp),hourly_rolling,10,33.794,2.417,33.903,3.467,-0.109,-0.320,1.337
+A-temp,Temperature (A-temp),daily_0000,10,34.916,2.482,35.504,4.267,-0.588,-1.656,1.561
+A-wind,Wind (A-wind),hourly_rolling,10,30.126,1.052,33.903,3.467,-3.777,-11.139,1.146
+A-wind,Wind (A-wind),daily_0000,10,31.110,1.278,35.504,4.267,-4.394,-12.377,1.408
+A-precip,Precipitation (A-precip),hourly_rolling,10,33.944,2.226,33.903,3.467,0.041,0.120,1.303
+A-precip,Precipitation (A-precip),daily_0000,10,35.795,3.045,35.504,4.267,0.291,0.820,1.658
