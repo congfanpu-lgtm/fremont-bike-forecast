@@ -26,12 +26,13 @@ EEP 596C final project · Lanqin Yang, Fanpu Cong, Haozhuo Guo
 | V1 | Seq2Seq LSTM | past counts + calendar |
 | **V2** | **Seq2Seq LSTM (main model)** | past counts + calendar + past and future weather forecasts |
 | V3 | Seq2Seq LSTM | past counts + calendar + past weather only |
+| V4 | Seq2Seq LSTM | past counts only (no calendar, no weather) |
 | A-cal, A-temp, A-wind, A-precip | Seq2Seq LSTM | V2 with one input removed (ablation) |
 | B2-noWind | Ridge regression | the inputs of A-wind (B2 without wind) |
 | `<ID>-ens` | Seed ensemble | the forecasts of the 10 seeds of one LSTM configuration, averaged hour by hour |
 | **A-wind-ens** | **Final model** | V2 without the wind forecast, 10 seeds averaged: the ensemble with the lowest validation MAE |
 
-The LSTM has a one-layer encoder (hidden size 32) over the past 168 hours and a one-layer decoder that reads the known future inputs of each target hour. Every LSTM configuration is trained with 10 random seeds and the same hyper-parameters.
+The LSTM has a one-layer encoder (hidden size 32) over the past 168 hours and a one-layer decoder that reads the known future inputs of each target hour. V4 has no such inputs, so its decoder reads a constant zero. Every LSTM configuration is trained with 10 random seeds and the same hyper-parameters.
 
 **Two ways of issuing forecasts** are evaluated with the same trained models: *hourly rolling* (a new 24-hour forecast every hour) and *daily* (one forecast at 00:00 for that calendar day).
 
@@ -65,7 +66,7 @@ All commands are run from the repository root.
 | --- | --- | --- |
 | `python src/main.py prepare` | Loads the data and runs the leakage self-check | seconds |
 | `python src/main.py evaluate` | Evaluates the baselines and the trained checkpoints in `checkpoints/`, writes every table and figure to `results/` | under 1 min |
-| `python src/main.py train` | Retrains all 7 LSTM configurations × 10 seeds, overwriting `checkpoints/` | 15 min on the GPU above, about 1.5 h on a laptop CPU |
+| `python src/main.py train` | Retrains all 8 LSTM configurations × 10 seeds, overwriting `checkpoints/` | 17 min on the GPU above, a bit under 2 h on a laptop CPU |
 | `python src/main.py all` | `prepare` + `train` + `evaluate`: raw data to final results | as above |
 | `python src/main.py demo` | One 24-hour forecast from `demo/sample_input.csv` | seconds |
 
@@ -102,6 +103,7 @@ Options: `--configs V1 V2` and `--seeds 0 1 2` restrict `train` to some configur
 | V1 LSTM, no weather | 36.7 ± 1.6 | 39.5 ± 1.6 | 20.4% |
 | **V2 LSTM + weather** | **33.9 ± 3.5** | **35.5 ± 4.3** | **18.8%** |
 | V3 LSTM, past weather only | 37.0 ± 2.7 | 39.3 ± 2.9 | 20.5% |
+| V4 LSTM, past counts only | 42.7 ± 2.5 | 46.1 ± 2.5 | 23.7% |
 | A-cal (V2 without calendar) | 39.9 ± 3.4 | 41.1 ± 4.0 | 22.2% |
 | A-temp (V2 without temperature) | 33.8 ± 2.4 | 34.9 ± 2.5 | 18.8% |
 | A-wind (V2 without wind) | 30.1 ± 1.1 | 31.1 ± 1.3 | 16.7% |
@@ -119,13 +121,24 @@ Options: `--configs V1 V2` and `--seeds 0 1 2` restrict `train` to some configur
 
 What the ablation shows: the calendar features matter most (+6.0 MAE when removed). Removing all weather costs 2.8, but removing precipitation or temperature alone changes nothing measurable, because the weather variables partly carry the same signal. Removing the wind forecast *improves* the model by 3.8. The validation set shows the same (MAE 23.0 without wind, 24.0 with it).
 
+**Calendar against weather.** V4, which sees past counts only, completes a 2 × 2 comparison (test MAE, hourly rolling):
+
+| | Without calendar | With calendar | Calendar effect |
+| --- | --- | --- | --- |
+| **Without weather** | 42.7 (V4) | 36.7 (V1) | −6.0 (−14%) |
+| **With weather** | 39.9 (A-cal) | 33.9 (V2) | −6.0 (−15%) |
+| **Weather effect** | −2.8 (−7%) | −2.8 (−8%) | |
+
+The calendar helps about twice as much as the weather, and the two effects add up: there is no measurable interaction (−0.1 ± 1.8, standard error). From past counts alone, the LSTM is only about as good as repeating last week: 42.7 against 44.6 for seasonal naive when a forecast is issued every hour, 46.1 against 44.5 when it is issued at 00:00.
+
 **Final model.** Two steps were added after the planned experiments, both decided on the validation set:
 
 1. The forecasts of the 10 seeds are averaged. This removes the spread between seeds and can never be worse than the average single model.
-2. Of the seven ensembles, the one with the lowest validation MAE is used. That is V2 without wind (validation MAE 21.7, against 22.7 for V2). `evaluate` makes this choice itself and prints it:
+2. Of the seven original ensembles (all except V4, which was added later), the one with the lowest validation MAE is used. That is V2 without wind (validation MAE 21.7, against 22.7 for V2). `evaluate` makes this choice itself and prints it, and also checks that V4 as an extra candidate would not change it:
 
 ```
 final model (seed ensemble with the lowest validation MAE): A-wind-ens, validation MAE 21.69, test MAE 28.12
+with V4-ens (validation MAE 29.02) as an extra candidate: A-wind-ens
 ```
 
 On the test set the final model reaches 28.1, against 33.7 for Ridge with the same inputs and 33.9 for a single V2. In the evening peak its MAE is 54.5, against 70.8. V2 remains the pre-specified model for the research question, and the effect of weather is the same for ensembles: 32.0 with weather, 34.9 without.
@@ -145,12 +158,13 @@ Retraining reproduces the numbers exactly on the same hardware and library versi
 - **Season.** The test set covers April to September only; about 11% of its hours have forecast rain.
 - **Weather data.** The forecast grid point is about 14 km from the bridge, and the model's native resolution is 3 hours (hourly values are interpolated). Forecasts are taken at a fixed lead time rather than from individual model runs; using 48-hour-old forecasts can only understate the value of weather.
 - **The final model was defined after the first results were known.** Averaging seeds and leaving out wind were not in the original plan. Both choices rest on validation results only, but the idea of leaving out wind came from the ablation, whose test results had already been seen. The planned comparison (V1, V2, V3 and the ablations as single models) is reported unchanged.
+- **V4 was added last**, after the test results of all other models were known. It uses the same hyper-parameters and seeds as the other LSTMs, is not a candidate for the final model, and changes none of the other numbers.
 - Holidays are not modelled.
 - **One early look at the test set.** Before the protocol was final, a Ridge pilot was scored on the test set to check feasibility. The split and the choice of forecast lead time were decided from the data audit and the forecast publication schedule, and no hyper-parameter, input or model was selected on test results. The decision not to rescale each window by its own mean was made on validation; that it would have reduced the test bias was seen only afterwards and is not used.
 
 ## Pre-trained Model Link
 
-All trained weights are included in this repository under `checkpoints/` (70 files of about 45 KB: 7 configurations × 10 seeds, named `<config>_seed<n>.pt`). The demo uses `checkpoints/V2_seed0.pt`; the final model is the average of the ten `A-wind_seed*.pt` files.
+All trained weights are included in this repository under `checkpoints/` (80 files of about 45 KB: 8 configurations × 10 seeds, named `<config>_seed<n>.pt`). The demo uses `checkpoints/V2_seed0.pt`; the final model is the average of the ten `A-wind_seed*.pt` files.
 
 Direct download of the main model (V2, seed 0): [V2_seed0.pt](https://github.com/congfanpu-lgtm/fremont-bike-forecast/raw/main/checkpoints/V2_seed0.pt). `MODEL_URL` in `config.py` is the same link, so the demo downloads the file by itself when `checkpoints/V2_seed0.pt` is missing.
 

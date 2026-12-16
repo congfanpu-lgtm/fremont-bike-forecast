@@ -27,7 +27,8 @@ from model import Seq2Seq, fit_ridge, seasonal_naive
 from utils import (fit_scaler, inverse_flow, issue_positions, load_frame, metrics, plot_bars, plot_lines, plot_week,
                    selfcheck, transform, windows)
 
-ORDER = ["B1", "B2", "B2-noW", "B2-noWind", "V1", "V2", "V3", "A-cal", "A-temp", "A-wind", "A-precip"]
+ORDER = ["B1", "B2", "B2-noW", "B2-noWind", "V1", "V2", "V3", "V4", "A-cal", "A-temp", "A-wind",
+         "A-precip"]
 ORDER += [m + "-ens" for m in C.CONFIGS]   # seed ensembles, built in collect_predictions
 REMOVED = {"V1": "All weather (V1)", "V3": "Future forecast (V3)", "A-cal": "Calendar (A-cal)",
            "A-temp": "Temperature (A-temp)", "A-wind": "Wind (A-wind)", "A-precip": "Precipitation (A-precip)"}
@@ -110,8 +111,7 @@ def forecast_window(window, ckpt_path, device="cpu"):
     model, ck = load_checkpoint(ckpt_path, device)
     sc, cfg = ck["scaler"], C.CONFIGS[ck["config"]]
     x = torch.tensor(transform(window, sc), device=device)
-    enc = x[:C.HIST, col_idx(sc["cols"], cfg["enc"])][None]
-    dec = x[C.HIST:, col_idx(sc["cols"], cfg["dec"])][None]
+    enc, dec, _ = windows(x, [C.HIST], col_idx(sc["cols"], cfg["enc"]), col_idx(sc["cols"], cfg["dec"]))
     with torch.no_grad():
         return inverse_flow(model(enc, dec).cpu().numpy()[0], sc)
 
@@ -245,7 +245,9 @@ def cmd_evaluate(args):
     val_mae, test_mae = (t[t["mode"] == "hourly_rolling"].set_index("model").MAE for t in (val_table, test_table))
     for m in ens:   # averaging forecasts cannot be worse than the average single model
         assert test_mae[m] <= test_mae[m[:-4]] + 1e-9, f"{m} is worse than the mean of its members"
-    final = val_mae[ens].idxmin() if ens else None
+    # V4 was added after the final model had been chosen, so it is not among the original candidates
+    original = [m for m in ens if m != "V4-ens"]
+    final = val_mae[original].idxmin() if original else None
 
     # ablation: change in test MAE when an input is removed from V2
     base = test_table[test_table.model == "V2"].set_index("mode")
@@ -316,6 +318,8 @@ def cmd_evaluate(args):
     if final:
         print(f"final model (seed ensemble with the lowest validation MAE): {final}, "
               f"validation MAE {val_mae[final]:.2f}, test MAE {test_mae[final]:.2f}")
+        if "V4-ens" in ens:
+            print(f"with V4-ens (validation MAE {val_mae['V4-ens']:.2f}) as an extra candidate: {val_mae[ens].idxmin()}")
     print(f"results written to {out}")
 
 

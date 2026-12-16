@@ -84,11 +84,13 @@ def inverse_flow(z, sc):
 def windows(data, pos, enc_idx, dec_idx, flow_idx=0):
     """data [N, F] tensor, pos = issue rows.
     Returns encoder inputs [M, HIST, E] (rows T-168 .. T-1), decoder inputs
-    [M, HORIZON, D] (rows T .. T+23) and targets [M, HORIZON] (flow at T .. T+23)."""
+    [M, HORIZON, D] (rows T .. T+23) and targets [M, HORIZON] (flow at T .. T+23).
+    Without decoder features (V4) the decoder input is a constant zero, [M, HORIZON, 1]."""
     pos = torch.as_tensor(pos, device=data.device)
     enc = data[pos[:, None] + torch.arange(-C.HIST, 0, device=data.device)][:, :, enc_idx]
     fut = data[pos[:, None] + torch.arange(C.HORIZON, device=data.device)]
-    return enc, fut[:, :, dec_idx], fut[:, :, flow_idx]
+    dec = fut[:, :, dec_idx] if len(dec_idx) else enc.new_zeros((len(enc), C.HORIZON, 1))
+    return enc, dec, fut[:, :, flow_idx]
 
 
 def metrics(y, p):
@@ -111,7 +113,7 @@ def selfcheck(frame):
     # 2. feature roles: the decoder only ever gets calendar + >=48h-old forecasts
     for name, cfg in C.CONFIGS.items():
         assert cfg["enc"][0] == "flow" and set(cfg["enc"][1:]) <= {f"{v}_hist" for v in C.WX} | set(C.CAL), name
-        assert cfg["dec"] and set(cfg["dec"]) <= {f"{v}_fut" for v in C.WX} | set(C.CAL), name
+        assert (cfg["dec"] or name == "V4") and set(cfg["dec"]) <= {f"{v}_fut" for v in C.WX} | set(C.CAL), name
 
     # 3. window alignment, checked on raw values
     data = torch.tensor(frame.to_numpy(dtype=np.float64))
@@ -149,6 +151,33 @@ def selfcheck(frame):
     skipped = np.flatnonzero(pd.Series(idx).dt.tz_localize(C.TZ, nonexistent="NaT", ambiguous="NaT").isna()
                              & (idx.hour == 2))
     assert len(skipped) == 3 and np.array_equal(f[skipped], f[skipped - 1]), "DST gap filled from a later hour"
+
+    # 8. V4 (traffic only): the encoder gets past flow and nothing else, the decoder gets only zeros
+    from model import Seq2Seq
+    sc = fit_scaler(frame)
+    z = torch.tensor(transform(frame, sc))
+    v4_enc, v4_dec = ([cols.index(c) for c in C.CONFIGS["V4"][side]] for side in ("enc", "dec"))
+    assert v4_enc == [cols.index("flow")] and v4_dec == [], "V4 must use flow only"
+    enc, dec, y = windows(z, p, v4_enc, v4_dec)
+    assert enc.shape == (len(p), C.HIST, 1) and y.shape == (len(p), C.HORIZON)
+    assert dec.shape == (len(p), C.HORIZON, 1), f"V4 decoder input has shape {tuple(dec.shape)}"
+    assert not dec.any() and dec.dtype == enc.dtype and dec.device == enc.device, "V4 decoder input must be zeros"
+    flow_z = z[:, cols.index("flow")].numpy()
+    assert np.array_equal(enc[:, 0, 0], flow_z[p - C.HIST]) and np.array_equal(enc[:, -1, 0], flow_z[p - 1])
+    assert np.array_equal(y[:, 0], flow_z[p]) and np.array_equal(y[:, -1], flow_z[p + C.HORIZON - 1])
+    for name in ("V1", "V2", "V3"):     # same targets as the other models at the same issue times
+        other = windows(z, p, *([cols.index(c) for c in C.CONFIGS[name][side]] for side in ("enc", "dec")))
+        assert torch.equal(other[2], y), name
+    # poison test: hide every calendar and weather value, and all flow from T on; V4 inputs must be unaffected
+    hidden = z.clone()
+    hidden[:, [i for i, c in enumerate(cols) if c != "flow"]] = np.nan
+    hidden[t:] = np.nan
+    enc_h, dec_h, _ = windows(hidden, [t], v4_enc, v4_dec)
+    enc_t, dec_t, _ = windows(z, [t], v4_enc, v4_dec)
+    assert torch.equal(enc_h, enc_t) and torch.equal(dec_h, dec_t), "V4 sees calendar, weather or future flow"
+    with torch.no_grad():
+        out = Seq2Seq(len(v4_enc), len(v4_dec))(enc, dec)
+    assert out.shape == (len(p), C.HORIZON) and torch.isfinite(out).all(), "V4 forward pass"
     return {s: len(v) for s, v in pos.items()}
 
 

@@ -49,6 +49,7 @@ CONFIGS = {
     "V1": {"enc": _enc([]), "dec": _dec([])},                      # no weather
     "V2": {"enc": _enc(WX), "dec": _dec(WX)},                      # main model
     "V3": {"enc": _enc(WX), "dec": _dec([])},                      # past weather only
+    "V4": {"enc": _enc([], cal=False), "dec": _dec([], cal=False)},    # traffic only: no decoder features, see windows()
     "A-cal": {"enc": _enc(WX, cal=False), "dec": _dec(WX, cal=False)},
     "A-temp": {"enc": _enc(["wind", "precip"]), "dec": _dec(["wind", "precip"])},
     "A-wind": {"enc": _enc(["temp", "precip"]), "dec": _dec(["temp", "precip"])},

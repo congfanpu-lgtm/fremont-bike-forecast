@@ -15,7 +15,7 @@ class Seq2Seq(nn.Module):
     def __init__(self, enc_dim, dec_dim, hidden=C.HIDDEN):
         super().__init__()
         self.enc = nn.LSTM(enc_dim, hidden, batch_first=True)
-        self.dec = nn.LSTM(dec_dim, hidden, batch_first=True)
+        self.dec = nn.LSTM(max(dec_dim, 1), hidden, batch_first=True)   # no features -> one zero input, see windows()
         self.out = nn.Linear(hidden, 1)
 
     def forward(self, enc, dec):                # [B, 168, E], [B, 24, D] -> [B, 24]
